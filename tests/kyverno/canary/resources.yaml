@@ -1,0 +1,33 @@
+# Pods evaluated by the canary tests: the policy is rendered with
+# kyverno.objectSelector.matchLabels.automatic-zone-placement/canary=true
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary
+  namespace: default
+  labels:
+    automatic-zone-placement/canary: "true"
+  annotations:
+    automatic-zone-placement/host-from-env: DB_HOST
+spec:
+  containers:
+    - name: app
+      image: nginx
+      env:
+        - name: DB_HOST
+          value: db.example.com
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: not-canary
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DB_HOST
+spec:
+  containers:
+    - name: app
+      image: nginx
+      env:
+        - name: DB_HOST
+          value: db.example.com

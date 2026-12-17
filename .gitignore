@@ -1,28 +1,3 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
-.venv/
-.env
-.pytest_cache/
-.mypy_cache/
-.coverage
-htmlcov/
-.tox/
-.eggs/
-dist/
-build/
-*.egg-info/
-.cache/
-.pylint.d/
-.ruff_cache/
-pip-log.txt
-pip-delete-this-directory.txt
-
 # IDEs and editors
 .vscode/*
 !.vscode/settings.json
@@ -55,3 +30,8 @@ kubeconfig
 
 # is dynamically generated from the helm chart for testing
 resources/
+# Rust
+/target/
+
+# local virtualenv
+.venv/

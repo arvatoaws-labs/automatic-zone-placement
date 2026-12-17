@@ -1,0 +1,23 @@
+# Mock ConfigMaps / Secrets returned by resource.Get()
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Context
+metadata:
+  name: context
+spec:
+  resources:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        namespace: default
+        name: db-config
+      data:
+        host: configmap-db.example.com:5432
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        namespace: default
+        name: db-credentials
+      type: Opaque
+      data:
+        # mysql://app:p%40ss@secret-db.example.com:3306/app + trailing newline
+        url: bXlzcWw6Ly9hcHA6cCU0MHNzQHNlY3JldC1kYi5leGFtcGxlLmNvbTozMzA2L2FwcAo=

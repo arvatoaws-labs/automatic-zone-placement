@@ -5,7 +5,11 @@ metadata:
 policies:
   - name: automatic-zone-placement
     rules:
-      - name: automatic-zone-placement
+      - name: automatic-zone-placement-fqdn
         values:
           result:
             zone: eu-central-1a
+      - name: automatic-zone-placement-ip
+        values:
+          result:
+            zone: eu-central-1b

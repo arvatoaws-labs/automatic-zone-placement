@@ -1,0 +1,28 @@
+{{- $env := .Values.kyverno.envResolution }}
+{{- if and .Values.kyverno.enabled (eq (include "automatic-zone-placement.kyvernoPolicyType" .) "MutatingPolicy") $env.enabled $env.rbac.create (or $env.configMaps.enabled $env.secrets.enabled) }}
+# Grants the Kyverno admission controller read access to the ConfigMaps / Secrets referenced by
+# Pod environment variables (automatic-zone-placement/host-from-env). The ClusterRole is aggregated
+# into the Kyverno admission controller ClusterRole via its aggregation label.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "automatic-zone-placement.fullname" . }}:kyverno-env-resolution
+  labels:
+    {{- include "automatic-zone-placement.labels" . | nindent 4 }}
+    {{- toYaml $env.rbac.aggregationLabels | nindent 4 }}
+rules:
+  {{- if $env.configMaps.enabled }}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+  {{- end }}
+  {{- if $env.secrets.enabled }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    {{- with $env.secrets.resourceNames }}
+    resourceNames:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    verbs: ["get"]
+  {{- end }}
+{{- end }}

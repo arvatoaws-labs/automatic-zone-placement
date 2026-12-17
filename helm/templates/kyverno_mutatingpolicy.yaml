@@ -1,0 +1,213 @@
+{{- if and .Values.kyverno.enabled (eq (include "automatic-zone-placement.kyvernoPolicyType" .) "MutatingPolicy") }}
+{{- include "automatic-zone-placement.checkImageCompatibility" . }}
+{{- $env := .Values.kyverno.envResolution }}
+{{- $envEnabled := $env.enabled }}
+{{- $cmEnabled := and $envEnabled $env.configMaps.enabled }}
+{{- $secretEnabled := and $envEnabled $env.secrets.enabled }}
+# Supported Kyverno versions: 1.19, 1.20 (1.20 no longer executes legacy kyverno.io/v1 ClusterPolicies)
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: {{ include "automatic-zone-placement.fullname" . }}
+  labels:
+    {{- include "automatic-zone-placement.labels" . | nindent 4 }}
+  annotations:
+    policies.kyverno.io/title: Automatic zone placement
+    policies.kyverno.io/category: AWS
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/minversion: "1.19.0"
+    policies.kyverno.io/description: >-
+      Adds a preferred node affinity for the availability zone of an external resource
+      (for instance a database) to new Pods. The resource is taken from one of the Pod annotations
+      'automatic-zone-placement/fqdn', 'automatic-zone-placement/ip' or
+      'automatic-zone-placement/host-from-env'. The latter names an environment variable of the Pod
+      whose value (literal{{ if $cmEnabled }}, ConfigMap{{ end }}{{ if $secretEnabled }}, Secret{{ end }})
+      contains the host or a connection string. The zone is resolved by the automatic-zone-placement
+      lookup service.
+spec:
+  # Non-critical: if anything fails (lookup service unavailable, ConfigMap/Secret missing, ...)
+  # the Pod is admitted without zone placement.
+  failurePolicy: Ignore
+  webhookConfiguration:
+    timeoutSeconds: {{ int .Values.kyverno.webhookTimeoutSeconds }}
+  evaluation:
+    admission:
+      enabled: true
+    # The zone of the external resource is resolved at Pod creation time only.
+    background:
+      enabled: false
+    mutateExisting:
+      enabled: false
+  autogen:
+    # Do not generate rules for Deployments, StatefulSets, ...: the zone must be resolved when the
+    # Pod is created, not when the Pod template is written. An empty list disables pod controller
+    # autogen on Kyverno 1.19 and 1.20 (the podControllers.enabled field only exists in 1.20).
+    podControllers:
+      controllers: []
+    mutatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    {{- with .Values.kyverno.namespaceSelector }}
+    # Only Pods in matching namespaces (evaluated by the API server, other Pods never reach Kyverno)
+    namespaceSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with .Values.kyverno.objectSelector }}
+    # Only Pods with matching labels (evaluated by the API server, other Pods never reach Kyverno)
+    objectSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: has-zone-placement-annotation
+      expression: >-
+        object.metadata.?annotations[?'automatic-zone-placement/fqdn'].orValue('') != '' ||
+        object.metadata.?annotations[?'automatic-zone-placement/ip'].orValue('') != ''
+        {{- if $envEnabled }} ||
+        object.metadata.?annotations[?'automatic-zone-placement/host-from-env'].orValue('') != ''
+        {{- end }}
+    - name: no-existing-zone-affinity
+      expression: >-
+        !object.spec.?affinity.?nodeAffinity.?preferredDuringSchedulingIgnoredDuringExecution.orValue([]).exists(t,
+          t.?preference.?matchExpressions.orValue([]).exists(m, m.key == 'topology.kubernetes.io/zone')) &&
+        !object.spec.?affinity.?nodeAffinity.?requiredDuringSchedulingIgnoredDuringExecution.?nodeSelectorTerms.orValue([]).exists(t,
+          t.?matchExpressions.orValue([]).exists(m, m.key == 'topology.kubernetes.io/zone'))
+  # Variables are evaluated lazily (on first reference), so ConfigMaps/Secrets are only read and
+  # the lookup service is only called when the mutation is evaluated.
+  variables:
+    - name: fqdnPattern
+      expression: "'^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\\\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$'"
+    - name: zonePattern
+      expression: {{ printf "%q" .Values.kyverno.zonePattern | toJson }}
+    # The API server sets metadata.namespace before admission; request.namespace is the fallback.
+    - name: namespace
+      expression: >-
+        object.metadata.?namespace.orValue('') != '' ? object.metadata.namespace : request.namespace
+    - name: fqdn
+      expression: "object.metadata.?annotations[?'automatic-zone-placement/fqdn'].orValue('').trim()"
+    - name: ip
+      expression: "object.metadata.?annotations[?'automatic-zone-placement/ip'].orValue('').trim()"
+    - name: envName
+      expression: {{ if $envEnabled }}"object.metadata.?annotations[?'automatic-zone-placement/host-from-env'].orValue('').trim()"{{ else }}"''"{{ end }}
+    - name: envContainer
+      expression: "object.metadata.?annotations[?'automatic-zone-placement/container'].orValue('').trim()"
+    # All matching definitions of the env var, grouped per container (first container wins,
+    # inside a container the last definition wins - same as Kubernetes).
+    - name: envMatches
+      expression: >-
+        variables.envName == '' ? [] :
+        object.spec.containers
+          .filter(c, variables.envContainer == '' || c.name == variables.envContainer)
+          .map(c, c.?env.orValue([]).filter(e, e.name == variables.envName))
+          .filter(l, l.size() > 0)
+    - name: envVar
+      expression: >-
+        variables.envMatches.size() > 0 ?
+          variables.envMatches[0][variables.envMatches[0].size() - 1] : dyn({})
+    # Raw value of the env var. Secret data never leaves this policy: only the extracted host is
+    # sent to the lookup service.
+    - name: envValue
+      expression: >-
+        'value' in variables.envVar ? string(variables.envVar.value) :
+        {{- if $cmEnabled }}
+        variables.envVar.?valueFrom.?configMapKeyRef.hasValue() ?
+          resource.Get('v1', 'configmaps', variables.namespace,
+              variables.envVar.?valueFrom.?configMapKeyRef.?name.orValue(''))
+            .?data[?variables.envVar.?valueFrom.?configMapKeyRef.?key.orValue('')].orValue('') :
+        {{- end }}
+        {{- if $secretEnabled }}
+        variables.envVar.?valueFrom.?secretKeyRef.hasValue() ?
+          string(base64.decode(
+            resource.Get('v1', 'secrets', variables.namespace,
+                variables.envVar.?valueFrom.?secretKeyRef.?name.orValue(''))
+              .?data[?variables.envVar.?valueFrom.?secretKeyRef.?key.orValue('')].orValue(''))) :
+        {{- end }}
+        ''
+    # Extract the host from a bare host, host:port or a connection string, e.g.
+    #   db.example.com | db.example.com:5432 | 10.0.0.1 | [fd00::1]:5432
+    #   postgres://user:pass@db.example.com:5432/app?sslmode=require
+    #   jdbc:postgresql://db:5432/app | jdbc:sqlserver://db:1433;databaseName=app
+    #   jdbc:oracle:thin:@//db:1521/svc | jdbc:oracle:thin:user/pass@db:1521:sid
+    # Only functions available in Kyverno 1.19 and 1.20 are used (e.g. no regex.replace, which is 1.20 only).
+    # 1. trim whitespace / trailing newline, strip "jdbc:"
+    - name: envHostStep1
+      expression: >-
+        [variables.envValue.trim()].map(t, t.startsWith('jdbc:') ? t.substring(5) : t)[0]
+    # 2. strip "scheme:" followed by "//", "@//" or "@" (scheme may contain sub-schemes like oracle:thin:)
+    - name: envHostStep2
+      expression: >-
+        variables.envHostStep1.substring(
+          variables.envHostStep1.find('^[A-Za-z][A-Za-z0-9+.\\-]*(:[A-Za-z][A-Za-z0-9+.\\-]*)*:(//|@//|@)').size())
+    # 3. strip "userinfo@" (up to the last "@" before query / fragment)
+    - name: envHostStep3
+      expression: >-
+        variables.envHostStep2.substring(variables.envHostStep2.find('^[^?#]*@').size())
+    # 4. take the host: bracketed IPv6 literal or everything up to port / path / query / params
+    - name: envHost
+      expression: >-
+        isIP(variables.envHostStep1) ? variables.envHostStep1.lowerAscii() :
+        variables.envHostStep3.startsWith('[') ?
+          variables.envHostStep3.find('^\\[[0-9A-Fa-f:.]+\\]').replace('[', '').replace(']', '').lowerAscii() :
+          [variables.envHostStep3.find('^[^:/?#;,\\s\\[\\]@]+')]
+            .map(h, h.endsWith('.') ? h.substring(0, h.size() - 1) : h)[0].lowerAscii()
+    # Lookup path. Precedence: fqdn > ip > host-from-env. Values are validated before they are
+    # used in the URL. IPs go to /ip/ (in lookup service 2.0.0 /fqdn/ does not accept IPv6), host
+    # names to /fqdn/. Both exist since 2.0.0. 1.x images use /<fqdn> and are rejected by
+    # automatic-zone-placement.checkImageCompatibility.
+    - name: lookupPath
+      expression: >-
+        variables.fqdn != '' ?
+          (variables.fqdn.matches(variables.fqdnPattern) ? '/fqdn/' + variables.fqdn : '') :
+        variables.ip != '' ?
+          (isIP(variables.ip) ? '/ip/' + variables.ip : '') :
+        variables.envHost == '' ? '' :
+        isIP(variables.envHost) ? '/ip/' + variables.envHost :
+        variables.envHost.matches(variables.fqdnPattern) ? '/fqdn/' + variables.envHost : ''
+    - name: response
+      expression: >-
+        variables.lookupPath == '' ? {} :
+        http.Get({{ include "automatic-zone-placement.serviceUrl" . | quote }} + variables.lookupPath)
+    # In-cluster responses are the JSON body with "statusCode" merged in, the Kyverno CLI mock
+    # (apiCallResponses) returns {"statusCode": ..., "body": ...}. Support both shapes.
+    - name: zone
+      expression: >-
+        string(variables.response.?zone.orValue(variables.response.?body.?zone.orValue('')))
+    - name: term
+      expression: >-
+        dyn({
+          'weight': dyn({{ int .Values.kyverno.weight }}),
+          'preference': dyn({
+            'matchExpressions': [dyn({
+              'key': dyn('topology.kubernetes.io/zone'),
+              'operator': dyn('In'),
+              'values': dyn([variables.zone])
+            })]
+          })
+        })
+  mutations:
+    # Soft requirement: add a preferred node affinity for the zone. Missing parent objects are
+    # created, existing preferences are kept.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !variables.zone.matches(variables.zonePattern) ? [] :
+          !has(object.spec.affinity) ? [
+            JSONPatch{op: 'add', path: '/spec/affinity',
+              value: {'nodeAffinity': {'preferredDuringSchedulingIgnoredDuringExecution': [variables.term]}}}
+          ] :
+          !has(object.spec.affinity.nodeAffinity) ? [
+            JSONPatch{op: 'add', path: '/spec/affinity/nodeAffinity',
+              value: {'preferredDuringSchedulingIgnoredDuringExecution': [variables.term]}}
+          ] :
+          !has(object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution) ? [
+            JSONPatch{op: 'add', path: '/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution',
+              value: [variables.term]}
+          ] : [
+            JSONPatch{op: 'add', path: '/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution/-',
+              value: variables.term}
+          ]
+{{- end }}

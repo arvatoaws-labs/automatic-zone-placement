@@ -1,0 +1,30 @@
+# Canary scoping: only Pods matching kyverno.objectSelector are mutated.
+# Rendered by tests/kyverno/run.sh into ../../../resources/kyverno_mutatingpolicy_canary.yaml
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: automatic-zone-placement-canary
+policies:
+  - ../../../resources/kyverno_mutatingpolicy_canary.yaml
+resources:
+  - resources.yaml
+apiCallResponses:
+  - method: GET
+    url: http://azp-canary-automatic-zone-placement.azp-canary.svc:80/fqdn/db.example.com
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1a, zoneId: euc1-az2}
+results:
+  - isMutatingPolicy: true
+    policy: azp-canary-automatic-zone-placement
+    kind: Pod
+    resources:
+      - default/canary
+    patchedResources: patched.yaml
+    result: pass
+  - isMutatingPolicy: true
+    policy: azp-canary-automatic-zone-placement
+    kind: Pod
+    resources:
+      - default/not-canary
+    result: skip

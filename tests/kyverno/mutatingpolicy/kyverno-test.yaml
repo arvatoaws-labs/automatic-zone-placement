@@ -1,0 +1,87 @@
+# Kyverno CLI >= 1.20 tests for the MutatingPolicy.
+# The policy is rendered from the Helm chart into ../../../resources/kyverno_mutatingpolicy.yaml with
+#   helm template automatic-zone-placement helm/ -n kyverno \
+#     --set kyverno.envResolution.secrets.enabled=true \
+#     --show-only templates/kyverno_mutatingpolicy.yaml
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: automatic-zone-placement-mutatingpolicy
+policies:
+  - ../../../resources/kyverno_mutatingpolicy.yaml
+resources:
+  - resources.yaml
+# Mock ConfigMaps / Secrets for resource.Get()
+context: context.yaml
+# Mock responses of the lookup service for http.Get()
+apiCallResponses:
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/fqdn/db.example.com
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1a, zoneId: euc1-az2}
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/ip/192.168.0.10
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1b, zoneId: euc1-az3}
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/fqdn/literal-db.example.com
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1c, zoneId: euc1-az1}
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/fqdn/configmap-db.example.com
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1a, zoneId: euc1-az2}
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/fqdn/secret-db.example.com
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1b, zoneId: euc1-az3}
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/ip/192.168.64.20
+    response:
+      statusCode: 200
+      body: {zone: eu-central-1c, zoneId: euc1-az1}
+  - method: GET
+    url: http://automatic-zone-placement.kyverno.svc:80/fqdn/unknown.example.com
+    response:
+      statusCode: 404
+      body: {error: Zone not found for the given FQDN's IP}
+results:
+  # Zone affinity is injected
+  - isMutatingPolicy: true
+    policy: automatic-zone-placement
+    kind: Pod
+    resources:
+      - default/fqdn
+      - default/ip
+      - default/env-value
+      - default/env-configmap
+      - default/env-secret
+      - default/env-container
+      - default/env-ip
+      - default/other-affinity
+      - default/pod-affinity-only
+    patchedResources: patched/mutated.yaml
+    result: pass
+  # Policy matches, but nothing can be resolved -> Pod is left unchanged
+  - isMutatingPolicy: true
+    policy: automatic-zone-placement
+    kind: Pod
+    resources:
+      - default/env-missing
+      - default/zone-not-found
+      - default/invalid-fqdn
+    patchedResources: patched/unchanged.yaml
+    result: pass
+  # Excluded by matchConditions
+  - isMutatingPolicy: true
+    policy: automatic-zone-placement
+    kind: Pod
+    resources:
+      - default/existing-zone-affinity
+      - default/no-annotation
+    result: skip
