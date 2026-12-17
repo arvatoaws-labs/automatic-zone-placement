@@ -229,49 +229,71 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self.send_error_response(404, "Not Found. Please provide an IP address in the path, e.g., /ip/192.168.0.1")
                 http_requests_total.labels(method='GET', path='/ip', status='404').inc()
                 return
-            
-            logging.info(f"Received lookup request for IP: {ip_address}")
-            try:
-                # Validate IP format
-                ipaddress.ip_address(ip_address)
-                
-                zone_data = self._get_zone_data(ip_address)
-                if zone_data:
-                    logging.info(f"Found matching zone data for IP {ip_address}, zone: {zone_data['AvailabilityZone']}, zoneId: {zone_data['AvailabilityZoneId']}")
-                    zone_lookups_success_total.inc()
-                    self.send_json_response(200, {
-                        'zone': zone_data['AvailabilityZone'],
-                        'zoneId': zone_data['AvailabilityZoneId']
-                    })
-                    http_requests_total.labels(method='GET', path='/ip', status='200').inc()
-                else:
-                    logging.warning(f"No matching zone found for IP {ip_address}")
-                    zone_lookups_failure_total.inc()
-                    self.send_error_response(404, "Zone not found for the given IP")
-                    http_requests_total.labels(method='GET', path='/ip', status='404').inc()
-            except ValueError:
-                logging.warning(f"Invalid IP address format: {ip_address}")
-                self.send_error_response(400, "Invalid IP address format")
-                http_requests_total.labels(method='GET', path='/ip', status='400').inc()
-            except Exception as e:
-                logging.critical(f"An unexpected error occurred for IP {ip_address}: {e}", exc_info=True)
-                self.send_error_response(500, "Internal Server Error")
-                http_requests_total.labels(method='GET', path='/ip', status='500').inc()
+            self._handle_ip_lookup(ip_address, '/ip')
             return
 
-        # Extract FQDN from path
-        if not self.path.startswith('/fqdn/'):
-            self.send_error_response(404, "Not Found. Please use /fqdn/<hostname> or /ip/<ip_address>")
-            http_requests_total.labels(method='GET', path=self.path, status='404').inc()
-            return
-        
-        fqdn = self.path[len('/fqdn/'):]
-
-        if not fqdn:
-            self.send_error_response(404, "Not Found. Please provide a FQDN in the path, e.g., /fqdn/my.database.com")
-            http_requests_total.labels(method='GET', path='/', status='404').inc()
+        # /fqdn/ accepts an FQDN or an IP address. IP addresses are looked up directly (no DNS),
+        # everything else is resolved via DNS first.
+        if self.path.startswith('/fqdn/'):
+            host = self.path[len('/fqdn/'):]
+            if not host:
+                self.send_error_response(404, "Not Found. Please provide a FQDN or IP address in the path, e.g., /fqdn/my.database.com")
+                http_requests_total.labels(method='GET', path='/fqdn', status='404').inc()
+                return
+            self._handle_host_lookup(host)
             return
 
+        self.send_error_response(404, "Not Found. Please use /fqdn/<hostname_or_ip> or /ip/<ip_address>")
+        http_requests_total.labels(method='GET', path=self.path, status='404').inc()
+
+    def _handle_host_lookup(self, host):
+        """Looks up the zone for an FQDN or an IP address requested via /fqdn/."""
+        if self._is_ip_address(host):
+            # Shared with /ip/: pass the label so the request is counted under the endpoint the
+            # client called (/fqdn), not under /ip.
+            self._handle_ip_lookup(host, '/fqdn')
+        else:
+            self._handle_fqdn_lookup(host)
+
+    def _send_zone_response(self, zone_data, ip_address, metric_path, not_found_message):
+        """Sends the zone response for a resolved IP address and records metrics."""
+        if zone_data:
+            logging.info(f"Found matching zone data for IP {ip_address}, zone: {zone_data['AvailabilityZone']}, zoneId: {zone_data['AvailabilityZoneId']}")
+            zone_lookups_success_total.inc()
+            self.send_json_response(200, {
+                'zone': zone_data['AvailabilityZone'],
+                'zoneId': zone_data['AvailabilityZoneId']
+            })
+            http_requests_total.labels(method='GET', path=metric_path, status='200').inc()
+        else:
+            logging.warning(f"No matching zone found for IP {ip_address}")
+            zone_lookups_failure_total.inc()
+            self.send_error_response(404, not_found_message)
+            http_requests_total.labels(method='GET', path=metric_path, status='404').inc()
+
+    def _handle_ip_lookup(self, ip_address, metric_path):
+        """Looks up the zone for an IP address and sends the response.
+
+        Used by /ip/ and by /fqdn/ (when the value is an IP address). metric_path is the endpoint
+        the client called and is used as the "path" label of http_requests_total.
+        """
+        logging.info(f"Received lookup request for IP: {ip_address}")
+        try:
+            # Validate IP format
+            ipaddress.ip_address(ip_address)
+            zone_data = self._get_zone_data(ip_address)
+            self._send_zone_response(zone_data, ip_address, metric_path, "Zone not found for the given IP")
+        except ValueError:
+            logging.warning(f"Invalid IP address format: {ip_address}")
+            self.send_error_response(400, "Invalid IP address format")
+            http_requests_total.labels(method='GET', path=metric_path, status='400').inc()
+        except Exception as e:
+            logging.critical(f"An unexpected error occurred for IP {ip_address}: {e}", exc_info=True)
+            self.send_error_response(500, "Internal Server Error")
+            http_requests_total.labels(method='GET', path=metric_path, status='500').inc()
+
+    def _handle_fqdn_lookup(self, fqdn):
+        """Resolves an FQDN, looks up its zone and sends the response."""
         # Validate FQDN format
         if not self._is_valid_fqdn(fqdn):
             logging.warning(f"Invalid FQDN format: {fqdn}")
@@ -285,19 +307,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             logging.info(f"Resolved {fqdn} to IP address: {ip_address}")
 
             zone_data = self._get_zone_data(ip_address)
-            if zone_data:
-                logging.info(f"Found matching zone data for IP {ip_address}, zone: {zone_data['AvailabilityZone']}, zoneId: {zone_data['AvailabilityZoneId']}")
-                zone_lookups_success_total.inc()
-                self.send_json_response(200, {
-                    'zone': zone_data['AvailabilityZone'],
-                    'zoneId': zone_data['AvailabilityZoneId']
-                })
-                http_requests_total.labels(method='GET', path='/fqdn', status='200').inc()
-            else:
-                logging.warning(f"No matching zone found for IP {ip_address}")
-                zone_lookups_failure_total.inc()
-                self.send_error_response(404, "Zone not found for the given FQDN's IP")
-                http_requests_total.labels(method='GET', path='/fqdn', status='404').inc()
+            self._send_zone_response(zone_data, ip_address, '/fqdn', "Zone not found for the given FQDN's IP")
         except socket.gaierror:
             logging.error(f"DNS lookup failed for FQDN: {fqdn}")
             self.send_error_response(404, "FQDN not found or could not be resolved")
@@ -382,6 +392,15 @@ class RequestHandler(BaseHTTPRequestHandler):
             logging.critical(f"An unexpected error occurred during DNS lookup for FQDN {fqdn}: {e}", exc_info=True)
             dns_lookups_failure_total.inc()
             raise
+
+    @staticmethod
+    def _is_ip_address(value):
+        """Returns True if the value is a valid IPv4 or IPv6 address."""
+        try:
+            ipaddress.ip_address(value)
+            return True
+        except ValueError:
+            return False
 
     @staticmethod
     def _is_valid_fqdn(fqdn):

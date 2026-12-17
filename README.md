@@ -107,7 +107,7 @@ Manually setting a Node Affinity rule is a temporary fix, but it fails when the 
 
 For this to work, you need the following present in your Kubernetes environment:
 
-- Kyverno (or OPA, or create your own mutating policies to work in a similar fashion)
+- Kyverno **1.19 or 1.20** (or OPA, or create your own mutating policies to work in a similar fashion)
 - A workload in Kubernetes that communicates with an external resource via FQDN
 - The FQDN needs to return a _single_ A record for the external resource
 - Zone information about your subnets
@@ -159,9 +159,21 @@ The Helm chart will deploy:
 - A Deployment running the lookup service (containerized Python application)
 - A ConfigMap containing your subnet configuration
 - A Service called `automatic-zone-placement` which Kyverno can utilize
-- A Kyverno ClusterPolicy (enabled by default)
+- A Kyverno `MutatingPolicy` (enabled by default, see [Kyverno compatibility](#kyverno-compatibility))
+- Optionally a ClusterRole that lets Kyverno read ConfigMaps / Secrets referenced by Pod environment variables (see [Host from environment variables](#host-from-environment-variables))
 - Optional HPA, PodDisruptionBudget, and other production-ready configurations
 - Optional ServiceMonitor for Prometheus Operator integration
+
+#### Container images
+
+Images are published to `ghcr.io/arvatoaws-labs/automatic-zone-placement` for `linux/amd64` and `linux/arm64`:
+
+| Tag | Built from | Updated |
+|---|---|---|
+| `<version>`, `<major>.<minor>`, `<major>`, `latest` | releases on `main` | on every release |
+| `develop` | the `develop` branch, after the tests passed | on every push to `develop` (overwritten) |
+
+The `develop` tag moves. To test it, set `image.tag: develop` and `image.pullPolicy: Always`, and restart the lookup service to pick up a new build. Don't use it in production.
 
 #### Monitoring with Prometheus
 
@@ -195,6 +207,103 @@ environment:
 ```
 
 
+
+#### Kyverno compatibility
+
+| Kyverno | `kyverno.policyType: MutatingPolicy` (default) | `kyverno.policyType: ClusterPolicy` (legacy) |
+|---|---|---|
+| 1.20 | ✅ | ❌ Kyverno 1.20 no longer executes or accepts `kyverno.io/v1` policies |
+| 1.19 | ✅ | ✅ deprecated, only `fqdn` / `ip` annotations |
+
+The chart installs a CEL based `policies.kyverno.io/v1` `MutatingPolicy` by default. It:
+
+- only runs on Pod `CREATE` and is not generated for Deployments, StatefulSets, ... (the zone is resolved when the Pod is created),
+- uses `failurePolicy: Ignore`: if anything fails, the Pod is created without zone placement,
+- skips Pods that already have a `topology.kubernetes.io/zone` node affinity,
+- adds a `preferredDuringSchedulingIgnoredDuringExecution` term and keeps existing affinity rules.
+
+If you still run Kyverno 1.19 with the old policy, upgrading the chart replaces the `ClusterPolicy` with the `MutatingPolicy`. Switch to the `MutatingPolicy` before upgrading Kyverno to 1.20.
+
+Policy settings:
+
+```yaml
+kyverno:
+  enabled: true
+  policyType: MutatingPolicy
+  webhookTimeoutSeconds: 2
+  weight: 100               # weight of the preferred node affinity
+  zonePattern: '^(us|eu|...)-...-[0-9][a-z]$'  # zones not matching are ignored
+  serviceUrl: ""            # default: http://<fullname>.<namespace>.svc:<service.port>
+```
+
+To limit the policy to some namespaces or Pods, set `kyverno.namespaceSelector` / `kyverno.objectSelector`. The Kubernetes API server evaluates both, so other Pods are never sent to Kyverno for this policy. See [docs/canary-testing.md](docs/canary-testing.md) for testing a new version next to a running installation.
+
+_Note: Kyverno blocks HTTP calls from policies to the hosts and CIDRs in its `--httpBlocklist`. If you set `--httpAllowlist`, add the lookup service URL (e.g. `http://automatic-zone-placement.kyverno.svc:80`) to it._
+
+#### Host from environment variables
+
+Applications often get their database host from an environment variable that is filled from a ConfigMap or Secret. Instead of copying the host into an annotation, name the environment variable:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    automatic-zone-placement/host-from-env: DATABASE_URL
+    automatic-zone-placement/container: app   # optional, default: first container defining the variable
+spec:
+  containers:
+    - name: app
+      env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:          # or configMapKeyRef, or a literal value
+              name: db-credentials
+              key: url
+```
+
+The policy resolves the variable itself. It does not see variables that are set at runtime:
+
+| Source | Setting | Default |
+|---|---|---|
+| `env[].value` | `kyverno.envResolution.enabled` | enabled |
+| `env[].valueFrom.configMapKeyRef` | `kyverno.envResolution.configMaps.enabled` | enabled |
+| `env[].valueFrom.secretKeyRef` | `kyverno.envResolution.secrets.enabled` | **disabled** |
+
+The value can be a bare host or a connection string, for example:
+
+```
+db.example.com                       db.example.com:5432               10.0.0.1 / [fd00::1]:5432
+postgres://user:pass@db.example.com:5432/app?sslmode=require
+mysql://user:pass@db.example.com:3306/app
+jdbc:postgresql://db.example.com:5432/app
+jdbc:sqlserver://db.example.com:1433;databaseName=app
+jdbc:oracle:thin:@//db.example.com:1521/service
+```
+
+The host is extracted in the policy, and only the host is sent to the lookup service (`/fqdn/<host>` or `/ip/<ip>`), never the full value. These endpoints exist since image `2.0.0`, so the policy works with lookup service `2.0.0` and newer. Image `1.x` uses a different API (`/<fqdn>`), and the chart refuses to install it.
+
+If more than one annotation is set, `fqdn` is used first, then `ip`, then `host-from-env`.
+
+**Secrets and RBAC.** Kyverno, not the lookup service, reads the ConfigMap / Secret through the Kubernetes API. Kyverno can read ConfigMaps by default. For Secrets, the chart creates a ClusterRole that is aggregated into the Kyverno admission controller role (label `rbac.kyverno.io/aggregate-to-admission-controller: "true"`). Restrict it to the Secrets you need:
+
+```yaml
+kyverno:
+  envResolution:
+    secrets:
+      enabled: true
+      resourceNames: [db-credentials]   # empty = all Secrets in the cluster
+    rbac:
+      create: true                      # set to false if you manage Kyverno RBAC yourself
+```
+
+_**Security note:** Enabling Secret support gives the Kyverno admission controller read access to Secrets. Prefer a dedicated Secret (or key) that only contains the host. Use `resourceNames` where possible._
+
+Limitations:
+- The zone is resolved on Pod creation only. If the ConfigMap / Secret changes, restart the Pods.
+- The ConfigMap / Secret must exist when the Pod is created, otherwise the Pod is created without zone placement.
+- Not supported: `envFrom`, `$(VAR)` references, init / ephemeral containers, and values injected at runtime (Vault agent, CSI drivers, entrypoint scripts).
+- Passwords in connection URLs must be URL-encoded (e.g. `@` as `%40`), as required by RFC 3986.
 
 ### Step 3: Verify the Deployment
 
@@ -321,7 +430,28 @@ $ curl localhost:8080/fqdn/192.168.32.1.nip.io | jq
   "zone": "eu-central-1a",
   "zoneId": "euc1-az2"
 }
+$ curl localhost:8080/ip/192.168.64.10 | jq      # direct IP lookup
+{
+  "zone": "eu-central-1c",
+  "zoneId": "euc1-az1"
+}
+$ curl localhost:8080/fqdn/192.168.64.10 | jq    # /fqdn/ accepts an FQDN or an IP
+{
+  "zone": "eu-central-1c",
+  "zoneId": "euc1-az1"
+}
 ```
+
+### Testing the Kyverno policies
+
+The policies are rendered from the Helm chart and tested offline with the Kyverno CLI. Mocked lookup-service responses and ConfigMaps / Secrets are included in `tests/kyverno/`:
+
+```sh
+$ tests/kyverno/run.sh all                       # Kyverno CLI 1.19 or 1.20 (mutatingpolicy, canary, clusterpolicy)
+$ KYVERNO=/path/to/kyverno tests/kyverno/run.sh mutatingpolicy
+```
+
+The legacy `ClusterPolicy` tests only run with Kyverno CLI 1.19. They are skipped on 1.20.
 
 ### Additional Endpoints
 

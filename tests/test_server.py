@@ -257,6 +257,153 @@ class TestRequestHandler:
         assert 'Internal Server Error' in response or '500' in response
 
 
+class TestFqdnEndpointHostLookup:
+    """/fqdn/ accepts FQDNs and IP addresses (IPs are looked up without DNS)."""
+
+    @staticmethod
+    def _status_and_body(handler):
+        response = handler.wfile.getvalue().decode('utf-8')
+        status_line = response.split('\r\n', 1)[0]
+        status = int(status_line.split(' ')[1])
+        body = json.loads(response.split('\r\n\r\n')[-1])
+        return status, body
+
+    def test_fqdn_host_with_ipv4(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/192.168.33.10'
+
+        with patch.object(server.RequestHandler, '_get_ip_address') as dns:
+            handler.do_GET()
+            dns.assert_not_called()
+
+        status, body = self._status_and_body(handler)
+        assert status == 200
+        assert body == {'zone': 'eu-central-1a', 'zoneId': 'euc1-az2'}
+
+    def test_fqdn_host_with_fqdn(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/db.example.com'
+
+        with patch.object(server.RequestHandler, '_get_ip_address', return_value='192.168.64.5') as dns:
+            handler.do_GET()
+            dns.assert_called_once_with('db.example.com')
+
+        status, body = self._status_and_body(handler)
+        assert status == 200
+        assert body == {'zone': 'eu-central-1c', 'zoneId': 'euc1-az1'}
+
+    def test_fqdn_host_with_ipv6_not_in_subnet(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/fd00::1'
+
+        with patch.object(server.RequestHandler, '_get_ip_address') as dns:
+            handler.do_GET()
+            dns.assert_not_called()
+
+        status, body = self._status_and_body(handler)
+        assert status == 404
+        assert 'Zone not found' in body['error']
+
+    def test_fqdn_host_ip_not_in_subnet(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/10.0.0.1'
+
+        handler.do_GET()
+
+        status, _ = self._status_and_body(handler)
+        assert status == 404
+
+    def test_fqdn_host_fqdn_not_resolvable(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/nonexistent.example.com'
+
+        with patch.object(server.RequestHandler, '_get_ip_address', side_effect=server.socket.gaierror):
+            handler.do_GET()
+
+        status, body = self._status_and_body(handler)
+        assert status == 404
+        assert 'could not be resolved' in body['error']
+
+    def test_fqdn_host_invalid_value(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/invalid_host!'
+
+        handler.do_GET()
+
+        status, body = self._status_and_body(handler)
+        assert status == 400
+        assert 'Invalid FQDN format' in body['error']
+
+    def test_fqdn_host_empty(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/'
+
+        handler.do_GET()
+
+        status, _ = self._status_and_body(handler)
+        assert status == 404
+
+    def test_fqdn_host_unexpected_error(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/fqdn/db.example.com'
+
+        with patch.object(server.RequestHandler, '_get_ip_address', side_effect=Exception("boom")):
+            handler.do_GET()
+
+        status, _ = self._status_and_body(handler)
+        assert status == 500
+
+    def test_host_endpoint_removed(self, mock_request_handler):
+        handler, server = mock_request_handler
+        handler.path = '/host/db.example.com'
+
+        handler.do_GET()
+
+        status, body = self._status_and_body(handler)
+        assert status == 404
+        assert '/fqdn/' in body['error']
+
+
+class TestRequestMetricsPathLabel:
+    """http_requests_total is labelled with the endpoint the client called."""
+
+    @staticmethod
+    def _count(server, path, status):
+        return server.http_requests_total.labels(method='GET', path=path, status=status)._value.get()
+
+    def test_ip_via_fqdn_counts_as_fqdn(self, mock_request_handler):
+        handler, server = mock_request_handler
+        before_fqdn = self._count(server, '/fqdn', '200')
+        before_ip = self._count(server, '/ip', '200')
+
+        handler.path = '/fqdn/192.168.33.10'
+        handler.do_GET()
+
+        assert self._count(server, '/fqdn', '200') == before_fqdn + 1
+        assert self._count(server, '/ip', '200') == before_ip
+
+    def test_ip_via_ip_counts_as_ip(self, mock_request_handler):
+        handler, server = mock_request_handler
+        before_fqdn = self._count(server, '/fqdn', '200')
+        before_ip = self._count(server, '/ip', '200')
+
+        handler.path = '/ip/192.168.33.10'
+        handler.do_GET()
+
+        assert self._count(server, '/ip', '200') == before_ip + 1
+        assert self._count(server, '/fqdn', '200') == before_fqdn
+
+    def test_hostname_via_fqdn_counts_as_fqdn(self, mock_request_handler):
+        handler, server = mock_request_handler
+        before = self._count(server, '/fqdn', '200')
+
+        handler.path = '/fqdn/db.example.com'
+        with patch.object(server.RequestHandler, '_get_ip_address', return_value='192.168.33.10'):
+            handler.do_GET()
+
+        assert self._count(server, '/fqdn', '200') == before + 1
+
+
 class TestGetZoneData:
     """Test the _get_zone_data static method."""
     

@@ -33,17 +33,11 @@ repos:
         always_run: true
         stages: [pre-commit, pre-push]
 
-      - id: helm-template-generate-kyverno-policy
-        name: helm-template-generate-kyverno-policy
-        entry: bash -c 'helm template automatic-zone-placement helm/ --show-only templates/kyverno_clusterpolicy.yaml > resources/kyverno_clusterpolicy.yaml'
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-commit, pre-push]
-
+      # Renders the Kyverno policies from the chart and runs the Kyverno CLI tests.
+      # Requires Kyverno CLI 1.19 or 1.20 (legacy ClusterPolicy tests are skipped on 1.20).
       - id: kyverno-test
         name: kyverno-test
-        entry: bash -c 'kyverno test tests -v9'
+        entry: bash -c 'tests/kyverno/run.sh all'
         language: system
         pass_filenames: false
         always_run: true

@@ -140,6 +140,53 @@ subnets: |
 # Kyverno policy installation
 kyverno:
   enabled: true
+  # Policy type to install:
+  # - MutatingPolicy (default): policies.kyverno.io/v1, supported on Kyverno 1.19 and 1.20.
+  #   Required for Kyverno 1.20, which no longer executes legacy kyverno.io/v1 policies.
+  # - ClusterPolicy: legacy kyverno.io/v1 policy, Kyverno 1.19 only (deprecated). Supports only the
+  #   automatic-zone-placement/fqdn and automatic-zone-placement/ip annotations.
+  policyType: MutatingPolicy
+  # Admission webhook timeout in seconds (1-30)
+  webhookTimeoutSeconds: 2
+  # Weight of the injected preferred node affinity (1-100)
+  weight: 100
+  # Regex the zone returned by the lookup service must match (MutatingPolicy only)
+  zonePattern: '^(us|eu|ap|sa|ca|cn|me|af|il|mx)-(gov-)?(north|south|central|east|west|northeast|southeast|northwest|southwest|westcentral|southcentral)-[0-9][a-z]$'
+  # Limit the policy to Pods in namespaces / with labels matching these label selectors
+  # (MutatingPolicy only). Both are evaluated by the Kubernetes API server: other Pods are never
+  # sent to Kyverno for this policy. Useful for a canary install next to an existing release, e.g.
+  #   namespaceSelector:
+  #     matchLabels:
+  #       automatic-zone-placement/canary: "true"
+  namespaceSelector: {}
+  objectSelector: {}
+  # Base URL of the lookup service (MutatingPolicy only).
+  # Defaults to http://<fullname>.<namespace>.svc:<service.port>
+  serviceUrl: ""
+  # Resolve the host from an environment variable of the Pod (MutatingPolicy only).
+  # Annotate the Pod with automatic-zone-placement/host-from-env: <ENV_VAR_NAME>
+  # (optionally automatic-zone-placement/container: <container name>).
+  envResolution:
+    # Literal env values (env[].value)
+    enabled: true
+    # env[].valueFrom.configMapKeyRef. Kyverno reads the ConfigMap via the Kubernetes API.
+    configMaps:
+      enabled: true
+    # env[].valueFrom.secretKeyRef. Kyverno reads the Secret via the Kubernetes API.
+    # SECURITY: grants the Kyverno admission controller read access to Secrets (see rbac below).
+    secrets:
+      enabled: false
+      # Optional list of Secret names Kyverno may read. Empty = all Secrets.
+      # Recommended: use a dedicated, non-sensitive Secret key (e.g. "host") and list its name here.
+      resourceNames: []
+    rbac:
+      # Create an aggregated ClusterRole granting the Kyverno admission controller `get` on
+      # ConfigMaps / Secrets. The label is picked up by the Kyverno chart's aggregated ClusterRole.
+      # Set to false if you manage Kyverno RBAC yourself.
+      create: true
+      # Label used by the Kyverno admission controller ClusterRole aggregation rule
+      aggregationLabels:
+        rbac.kyverno.io/aggregate-to-admission-controller: "true"
 # ServiceMonitor for Prometheus Operator
 serviceMonitor:
   enabled: false

@@ -1,0 +1,35 @@
+# Kyverno CLI 1.19 tests for the legacy ClusterPolicy (kyverno.policyType=ClusterPolicy).
+# The policy is rendered from the Helm chart into ../../../resources/kyverno_clusterpolicy.yaml with
+#   helm template automatic-zone-placement helm/ -n kyverno --set kyverno.policyType=ClusterPolicy \
+#     --show-only templates/kyverno_clusterpolicy.yaml
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: test-automatic-zone-placement-clusterpolicy
+policies:
+  - ../../../resources/kyverno_clusterpolicy.yaml
+resources:
+  - pod-without-affinity.yaml
+  - pod-with-existing-affinity.yaml
+  - pod-ip.yaml
+variables: variables.yaml
+results:
+  - policy: automatic-zone-placement
+    rule: automatic-zone-placement-fqdn
+    resources:
+      - test-pod-without-affinity
+    kind: Pod
+    patchedResources: patched-pod-without-affinity.yaml
+    result: pass
+  - policy: automatic-zone-placement
+    rule: automatic-zone-placement-fqdn
+    resources:
+      - test-pod-with-existing-zone-affinity
+    kind: Pod
+    result: skip
+  - policy: automatic-zone-placement
+    rule: automatic-zone-placement-ip
+    resources:
+      - test-pod-ip
+    kind: Pod
+    result: pass

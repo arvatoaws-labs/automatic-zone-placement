@@ -1,9 +1,8 @@
 name: Test
 
 on:
-  push:
-    branches:
-      - develop
+  # Pushes to develop run these tests via develop.yml (before the develop image is built),
+  # pushes to main via release.yml.
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -14,7 +13,6 @@ permissions:
 env:
   PYTHON_VERSION: '3.14'
   HELM_VERSION: 'v3.19.4'
-  KYVERNO_VERSION: 'v1.16.1'
 
 jobs:
   test:
@@ -53,27 +51,25 @@ jobs:
           helm version
       - name: Test Helm chart
         run: |
-          helm template ./helm --debug
-      - name: Test Helm chart with default values
+          helm lint ./helm
+          helm template ./helm --debug > /dev/null
+      - name: Test Helm chart with value combinations
         run: |
-          helm template ./helm --debug
-      - name: Install Kyverno CLI
-        run: |
-          curl -LO https://github.com/kyverno/kyverno/releases/download/${{ env.KYVERNO_VERSION }}/kyverno-cli_${{ env.KYVERNO_VERSION }}_linux_x86_64.tar.gz
-          tar -xvf kyverno-cli_${{ env.KYVERNO_VERSION }}_linux_x86_64.tar.gz
-          sudo mv kyverno /usr/local/bin/
-          
-      - name: Show Kyverno version
-        run: |
-          kyverno version
-      - name: Generate Kyverno Policy
-        run: |
-          mkdir -p resources
-          helm template automatic-zone-placement helm/ --show-only templates/kyverno_clusterpolicy.yaml > resources/kyverno_clusterpolicy.yaml
-
-      - name: Run Kyverno Tests
-        run: |
-          kyverno test tests -v9
+          set -e
+          helm template ./helm --set kyverno.policyType=ClusterPolicy > /dev/null
+          helm template ./helm --set kyverno.enabled=false > /dev/null
+          helm template ./helm --set kyverno.envResolution.enabled=false > /dev/null
+          helm template ./helm --set kyverno.envResolution.configMaps.enabled=false > /dev/null
+          helm template ./helm --set kyverno.envResolution.secrets.enabled=true \
+            --set 'kyverno.envResolution.secrets.resourceNames={db-credentials}' > /dev/null
+          helm template ./helm --set kyverno.envResolution.rbac.create=false > /dev/null
+          helm template ./helm --set-string 'kyverno.namespaceSelector.matchLabels.automatic-zone-placement/canary=true' \
+            --set-string 'kyverno.objectSelector.matchLabels.automatic-zone-placement/canary=true' > /dev/null
+          # lookup service 1.x is incompatible with the policies and must fail
+          ! helm template ./helm --set-string image.tag=1.3.0 > /dev/null 2>&1
+          helm template ./helm --set-string image.tag=1.3.0 --set kyverno.enabled=false > /dev/null
+          # invalid policy type must fail
+          ! helm template ./helm --set kyverno.policyType=Invalid > /dev/null 2>&1
 
       - name: Build image
         id: build-image
@@ -93,3 +89,27 @@ jobs:
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
+
+  kyverno:
+    name: Kyverno CLI ${{ matrix.kyverno }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Supported Kyverno versions
+        kyverno: ['v1.19.2', 'v1.20.0']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install Kyverno CLI
+        run: |
+          curl -sSLO https://github.com/kyverno/kyverno/releases/download/${{ matrix.kyverno }}/kyverno-cli_${{ matrix.kyverno }}_linux_x86_64.tar.gz
+          tar -xzf kyverno-cli_${{ matrix.kyverno }}_linux_x86_64.tar.gz kyverno
+          sudo mv kyverno /usr/local/bin/
+          kyverno version
+      - name: Run Kyverno tests
+        run: tests/kyverno/run.sh all
