@@ -24,3 +24,6 @@ strip = true
 # Keep the build free of warnings: an unused dependency is an error, not a warning.
 [lints.cargo]
 unused_dependencies = "deny"
+
+[dev-dependencies]
+libc = "0.2"
