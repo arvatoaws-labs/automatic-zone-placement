@@ -22,7 +22,6 @@ use tracing::{debug, error, info, warn};
 
 use crate::dns_cache::DnsCache;
 use crate::metrics::{self, Metrics};
-use crate::resolver::Resolver;
 use crate::subnets::Subnets;
 
 pub struct AppState {
@@ -30,7 +29,6 @@ pub struct AppState {
     pub cache: DnsCache,
     pub cache_ttl: Duration,
     pub metrics: Metrics,
-    pub resolver: Arc<dyn Resolver>,
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -174,7 +172,7 @@ async fn resolve_cached(state: &AppState, fqdn: &str) -> Option<IpAddr> {
     state.metrics.dns_cache_misses.inc();
 
     state.metrics.dns_lookups.inc();
-    match state.resolver.resolve_ipv4(fqdn).await {
+    match crate::resolver::resolve_ipv4(fqdn).await {
         Some(ip) => {
             state.metrics.dns_lookups_success.inc();
             debug!("Resolved lookup request for FQDN from DNS: {fqdn} -> {ip}");

@@ -12,7 +12,7 @@ axum = { version = "0.8.9", default-features = false, features = ["tokio", "http
 ipnet = "2.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "signal", "time", "io-util"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 
