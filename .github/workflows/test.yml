@@ -46,8 +46,14 @@ jobs:
       - name: Rust unit tests
         run: cargo test --locked
 
-      - name: Build release binary
-        run: cargo build --release --locked
+      - name: Build release binary (no warnings allowed)
+        run: |
+          set -o pipefail
+          cargo build --release --locked --color never 2>&1 | tee /tmp/cargo-build.log
+          if grep -E '^warning' /tmp/cargo-build.log; then
+            echo "::error::cargo build produced warnings"
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -96,14 +102,20 @@ jobs:
           # invalid policy type must fail
           ! helm template ./helm --set kyverno.policyType=Invalid > /dev/null 2>&1
 
-      - name: Build image
-        id: build-image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          load: true
-          tags: local/automatic-zone-placement:latest
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (no warnings allowed)
+        run: |
+          set -o pipefail
+          docker buildx build --check .
+          docker buildx build --progress=plain --load -t local/automatic-zone-placement:latest . 2>&1 \
+            | tee /tmp/docker-build.log
+          # Rust/cargo warnings are printed as "#<step> <time> warning..." by BuildKit
+          if grep -i -E '^#[0-9]+ [0-9.]+ +warning|^WARNING' /tmp/docker-build.log; then
+            echo "::error::docker build produced warnings"
+            exit 1
+          fi
 
       - name: Smoke test image
         run: |

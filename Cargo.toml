@@ -20,3 +20,7 @@ tracing-subscriber = { version = "0.3.24", default-features = false, features = 
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Keep the build free of warnings: an unused dependency is an error, not a warning.
+[lints.cargo]
+unused_dependencies = "deny"

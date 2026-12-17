@@ -1,20 +1,20 @@
 # syntax=docker/dockerfile:1
 
 # --- build: static (musl) binary, dependency metadata embedded for vulnerability scanners ---
+# The rust:alpine image already contains musl-dev and gcc, no packages need to be installed.
 FROM rust:1.100-alpine AS build
-RUN apk add --no-cache musl-dev \
-    && cargo install --locked cargo-auditable@0.7.4
+RUN cargo install --locked cargo-auditable@0.7.4
 WORKDIR /build
+ARG TARGETPLATFORM
 
-# Build the dependencies in a separate layer, so source changes do not rebuild them.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo 'fn main() {}' > src/main.rs \
-    && cargo auditable build --release --locked \
-    && rm -rf src
-
 COPY src/ ./src/
-RUN touch src/main.rs \
-    && cargo auditable build --release --locked \
+
+# The cargo registry and the target directory are BuildKit cache mounts, so rebuilds reuse the
+# compiled dependencies without a separate dependency-only build step.
+RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=azp-target-${TARGETPLATFORM},target=/build/target \
+    cargo auditable build --release --locked \
     && cp target/release/automatic-zone-placement /automatic-zone-placement
 
 # --- runtime: no OS, no shell, only the binary ---
