@@ -31,7 +31,6 @@ use tracing_subscriber::filter::LevelFilter;
 use crate::api::AppState;
 use crate::dns_cache::DnsCache;
 use crate::metrics::Metrics;
-use crate::resolver::SystemResolver;
 use crate::subnets::Subnets;
 
 fn main() -> ExitCode {
@@ -79,7 +78,6 @@ async fn run() -> ExitCode {
         cache: DnsCache::new(maxsize, Duration::from_secs(ttl)),
         cache_ttl: Duration::from_secs(ttl),
         metrics: Metrics::default(),
-        resolver: Arc::new(SystemResolver),
     });
 
     // Listen on all IPv4 and IPv6 addresses. Fall back to IPv4 only if IPv6 is disabled.

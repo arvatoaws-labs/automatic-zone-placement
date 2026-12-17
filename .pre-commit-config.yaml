@@ -1,14 +1,6 @@
 repos:
   - repo: local
     hooks:
-      - id: remove-pycaches
-        name: remove-pycaches
-        entry: bash -c 'find . -type d -name "__pycache__" -print0 | xargs -0 rm -rf'
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-commit, pre-push]
-
       - id: cargo-fmt
         name: cargo-fmt
         entry: cargo fmt --check
@@ -31,15 +23,6 @@ repos:
         language: system
         pass_filenames: false
         files: '\.rs$|^Cargo\.(toml|lock)$'
-        stages: [pre-commit, pre-push]
-
-      # Builds the release binary and runs the HTTP contract tests against it
-      - id: pytest
-        name: pytest
-        entry: ./.pre-commit-install-deps.sh
-        language: python
-        pass_filenames: false
-        always_run: true
         stages: [pre-commit, pre-push]
 
       - id: helm-template
@@ -74,13 +57,5 @@ repos:
       - id: conventional-pre-commit
         stages: [commit-msg]
         args: []
-
-  - repo: https://github.com/charliermarsh/ruff-pre-commit
-    rev: v0.14.4
-    hooks:
-      - id: ruff
-        name: ruff
-        args: ["--fix"]
-        files: '\.py$'
 
 exclude: '^(?:\.pre-commit|\.precommit|\.github|.*__pycache__.*|\.venv|venv|env)/'

@@ -1,10 +1,6 @@
 # keep the build context small and avoid copying local build output into the image
 target/
 .git/
-.venv/
-**/__pycache__/
-.pytest_cache/
-.ruff_cache/
 resources/
 helm/
 docs/

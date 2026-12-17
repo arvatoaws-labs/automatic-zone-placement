@@ -472,15 +472,12 @@ $ curl localhost:8080/fqdn/192.168.64.10 | jq    # /fqdn/ accepts an FQDN or an 
 
 ```sh
 $ cargo fmt --check && cargo clippy --all-targets -- -D warnings
-$ cargo test                                      # unit tests
-$ cargo build --release
-$ pip install -r requirements-test.txt
-$ AZP_SERVICE_CMD=target/release/automatic-zone-placement pytest   # HTTP contract tests + policy tests
+$ cargo test
 ```
 
-`tests/contract/` contains black-box HTTP tests. They start the service binary and check every endpoint,
-status code, response body, metric and the startup behaviour. They were written against the previous
-Python implementation and pass unchanged against the Rust service, so the API is the same.
+`tests/api.rs` contains black-box HTTP contract tests: they start the service binary and check every
+endpoint, status code, response body, metric and the startup behaviour. They were written against the
+previous Python implementation and were ported to Rust, so the API stays the same.
 
 ### Testing the Kyverno policies
 
@@ -500,10 +497,10 @@ The service provides several endpoints for health checks and monitoring:
 ```sh
 # Health check endpoints
 $ curl localhost:8080/healthz
-{"status": "ok"}
+{"status":"ok"}
 
 $ curl localhost:8080/readyz
-{"status": "ok"}
+{"status":"ok"}
 
 # DNS cache statistics
 $ curl localhost:8080/cache/stats | jq
