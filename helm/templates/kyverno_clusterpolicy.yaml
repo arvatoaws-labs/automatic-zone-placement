@@ -1,4 +1,7 @@
-{{- if .Values.kyverno.enabled }}
+{{- if and .Values.kyverno.enabled (eq (include "automatic-zone-placement.kyvernoPolicyType" .) "ClusterPolicy") }}
+{{- include "automatic-zone-placement.checkImageCompatibility" . }}
+# Legacy policy, Kyverno 1.19 only (deprecated there). Kyverno >= 1.20 no longer executes kyverno.io/v1 policies,
+# use kyverno.policyType=MutatingPolicy instead. Environment variable resolution is not supported here.
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:
@@ -17,7 +20,7 @@ metadata:
       should prefer to be in the same zone as the database to reduce latency.
 spec:
   failurePolicy: Ignore # Non-critical if the rule is not executed
-  webhookTimeoutSeconds: 2
+  webhookTimeoutSeconds: {{ int .Values.kyverno.webhookTimeoutSeconds }}
   rules:
   - name: automatic-zone-placement-fqdn
     match:

@@ -60,3 +60,40 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Kyverno policy type to render: MutatingPolicy (Kyverno 1.19 and 1.20, default) or the
+legacy ClusterPolicy (Kyverno 1.19 only).
+*/}}
+{{- define "automatic-zone-placement.kyvernoPolicyType" -}}
+{{- $type := .Values.kyverno.policyType | default "MutatingPolicy" -}}
+{{- if not (has $type (list "MutatingPolicy" "ClusterPolicy")) -}}
+{{- fail (printf "kyverno.policyType must be MutatingPolicy or ClusterPolicy, got %q" $type) -}}
+{{- end -}}
+{{- $type -}}
+{{- end }}
+
+{{/*
+Base URL of the lookup service used by the Kyverno policy.
+*/}}
+{{- define "automatic-zone-placement.serviceUrl" -}}
+{{- if .Values.kyverno.serviceUrl -}}
+{{- .Values.kyverno.serviceUrl | trimSuffix "/" -}}
+{{- else -}}
+{{- printf "http://%s.%s.svc:%v" (include "automatic-zone-placement.fullname" .) .Release.Namespace .Values.service.port -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Both Kyverno policies call /fqdn/<host> and /ip/<ip>, which exist since lookup service 2.0.0.
+1.x images expect /<fqdn> and would answer every lookup with 404. Non-semver tags (latest, sha, ...)
+are not checked.
+*/}}
+{{- define "automatic-zone-placement.checkImageCompatibility" -}}
+{{- $tag := toString (.Values.image.tag | default .Chart.AppVersion) | trimPrefix "v" -}}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+" $tag -}}
+{{- if not (semverCompare ">=2.0.0-0" $tag) -}}
+{{- fail (printf "image.tag %q is not compatible with this chart: the Kyverno policy requires lookup service >= 2.0.0 (/fqdn/ and /ip/ endpoints). Use image.tag >= 2.0.0 or chart version 1.x." $tag) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

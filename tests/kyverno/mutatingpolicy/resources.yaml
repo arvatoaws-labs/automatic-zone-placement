@@ -1,0 +1,220 @@
+# Pods evaluated by the MutatingPolicy tests (see kyverno-test.yaml)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fqdn
+  namespace: default
+  annotations:
+    automatic-zone-placement/fqdn: db.example.com
+spec:
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ip
+  namespace: default
+  annotations:
+    automatic-zone-placement/ip: 192.168.0.10
+spec:
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-value
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DATABASE_URL
+spec:
+  containers:
+    - name: app
+      image: nginx
+      env:
+        - name: DATABASE_URL
+          value: postgres://app:s3cr3t@literal-db.example.com:5432/app?sslmode=require
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-configmap
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DB_HOST
+spec:
+  containers:
+    - name: app
+      image: nginx
+      env:
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: db-config
+              key: host
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-secret
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DB_URL
+spec:
+  containers:
+    - name: app
+      image: nginx
+      env:
+        - name: DB_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: url
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-container
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DB_HOST
+    automatic-zone-placement/container: app
+spec:
+  containers:
+    - name: sidecar
+      image: envoy
+      env:
+        - name: DB_HOST
+          value: sidecar-db.example.com
+    - name: app
+      image: nginx
+      env:
+        - name: DB_HOST
+          value: db.example.com
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-missing
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DB_HOST
+spec:
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: zone-not-found
+  namespace: default
+  annotations:
+    automatic-zone-placement/fqdn: unknown.example.com
+spec:
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: invalid-fqdn
+  namespace: default
+  annotations:
+    automatic-zone-placement/fqdn: "../metrics"
+spec:
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-affinity
+  namespace: default
+  annotations:
+    automatic-zone-placement/fqdn: db.example.com
+spec:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 50
+          preference:
+            matchExpressions:
+              - key: node.kubernetes.io/instance-type
+                operator: In
+                values: [m5.large]
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-affinity-only
+  namespace: default
+  annotations:
+    automatic-zone-placement/fqdn: db.example.com
+spec:
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 10
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app: demo
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: existing-zone-affinity
+  namespace: default
+  annotations:
+    automatic-zone-placement/fqdn: db.example.com
+spec:
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: topology.kubernetes.io/zone
+                operator: In
+                values: [eu-central-1b]
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-annotation
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: nginx
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: env-ip
+  namespace: default
+  annotations:
+    automatic-zone-placement/host-from-env: DB_ADDR
+spec:
+  containers:
+  - name: app
+    image: nginx
+    env:
+    - name: DB_ADDR
+      value: 192.168.64.20:5432

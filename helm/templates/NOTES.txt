@@ -14,3 +14,23 @@
   echo "Visit http://127.0.0.1:8080 to use your application"
   kubectl --namespace {{ .Release.Namespace }} port-forward $POD_NAME 8080:$CONTAINER_PORT
 {{- end }}
+
+2. Kyverno policy:
+{{- if not .Values.kyverno.enabled }}
+  The Kyverno policy is disabled (kyverno.enabled=false).
+{{- else if eq (include "automatic-zone-placement.kyvernoPolicyType" .) "ClusterPolicy" }}
+  Installed the legacy kyverno.io/v1 ClusterPolicy. DEPRECATED: it only works on Kyverno 1.19 and
+  does NOT work on Kyverno 1.20. Switch to kyverno.policyType=MutatingPolicy before upgrading Kyverno.
+{{- else }}
+  Installed a policies.kyverno.io/v1 MutatingPolicy (supported Kyverno versions: 1.19, 1.20).
+  Annotate Pods with one of:
+    automatic-zone-placement/fqdn: <fqdn>
+    automatic-zone-placement/ip: <ip>
+  {{- if .Values.kyverno.envResolution.enabled }}
+    automatic-zone-placement/host-from-env: <ENV_VAR_NAME>   (optional: automatic-zone-placement/container: <name>)
+  Env var sources: value{{ if .Values.kyverno.envResolution.configMaps.enabled }}, configMapKeyRef{{ end }}{{ if .Values.kyverno.envResolution.secrets.enabled }}, secretKeyRef{{ end }}
+  {{- end }}
+  {{- if .Values.kyverno.envResolution.secrets.enabled }}
+  SECURITY: the Kyverno admission controller can read Secrets{{ with .Values.kyverno.envResolution.secrets.resourceNames }} ({{ join ", " . }}){{ end }}.
+  {{- end }}
+{{- end }}
