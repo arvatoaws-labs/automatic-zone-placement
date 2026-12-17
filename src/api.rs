@@ -2,7 +2,7 @@
 //!
 //! | Path | Response |
 //! |---|---|
-//! | `/healthz`, `/readyz` | `{"status": "ok"}` |
+//! | `/healthz`, `/readyz` | `{"status":"ok"}` |
 //! | `/fqdn/<fqdn or ip>` | zone of the address (FQDNs are resolved via DNS, IPs are looked up directly) |
 //! | `/ip/<ip>` | zone of the address |
 //! | `/cache/stats`, `/cache/reset` | DNS cache statistics / clear the DNS cache |
@@ -231,63 +231,9 @@ fn json_response(status: u16, value: Value) -> Response {
     (
         StatusCode::from_u16(status).expect("valid status"),
         [(header::CONTENT_TYPE, "application/json")],
-        python_json(&value),
+        serde_json::to_string(&value).expect("static response"),
     )
         .into_response()
-}
-
-/// Serializes JSON like Python's `json.dumps()` with default separators (`", "` and `": "`), so
-/// responses are byte-for-byte identical to the Python service.
-fn python_json(value: &Value) -> String {
-    let mut out = String::new();
-    write_python_json(value, &mut out);
-    out
-}
-
-fn write_python_json(value: &Value, out: &mut String) {
-    match value {
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                write_python_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            for (i, (key, item)) in map.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
-                }
-                out.push_str(&python_string(key));
-                out.push_str(": ");
-                write_python_json(item, out);
-            }
-            out.push('}');
-        }
-        Value::String(s) => out.push_str(&python_string(s)),
-        other => out.push_str(&other.to_string()),
-    }
-}
-
-/// JSON string with non-ASCII characters escaped as \uXXXX (Python's ensure_ascii=True).
-fn python_string(s: &str) -> String {
-    let encoded = serde_json::to_string(s).expect("string serialization");
-    let mut out = String::with_capacity(encoded.len());
-    for c in encoded.chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            let mut buf = [0u16; 2];
-            for unit in c.encode_utf16(&mut buf) {
-                out.push_str(&format!("\\u{unit:04x}"));
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -324,21 +270,5 @@ mod tests {
         ] {
             assert!(!is_valid_fqdn(invalid), "{invalid}");
         }
-    }
-
-    #[test]
-    fn json_like_python() {
-        let value = json!({"zone": "eu-central-1a", "zoneId": "euc1-az2"});
-        assert_eq!(
-            python_json(&value),
-            r#"{"zone": "eu-central-1a", "zoneId": "euc1-az2"}"#
-        );
-        let value = json!({"total_entries": 2, "entries": ["a", "b"], "maxsize": 10, "ttl": 300});
-        assert_eq!(
-            python_json(&value),
-            r#"{"total_entries": 2, "entries": ["a", "b"], "maxsize": 10, "ttl": 300}"#
-        );
-        assert_eq!(python_json(&json!({"entries": []})), r#"{"entries": []}"#);
-        assert_eq!(python_json(&json!("ä\"\n😀")), r#""\u00e4\"\n\ud83d\ude00""#);
     }
 }

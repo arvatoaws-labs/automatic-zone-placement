@@ -20,9 +20,9 @@ const SUBNETS: &str = r##"[
     {"CIDRBlock": "2001:db8::/32", "AvailabilityZone": "eu-central-1a", "AvailabilityZoneId": "euc1-az2"}
 ]"##;
 
-const ZONE_1A: &str = r#"{"zone": "eu-central-1a", "zoneId": "euc1-az2"}"#;
-const ZONE_1B: &str = r#"{"zone": "eu-central-1b", "zoneId": "euc1-az3"}"#;
-const ZONE_1C: &str = r#"{"zone": "eu-central-1c", "zoneId": "euc1-az1"}"#;
+const ZONE_1A: &str = r#"{"zone":"eu-central-1a","zoneId":"euc1-az2"}"#;
+const ZONE_1B: &str = r#"{"zone":"eu-central-1b","zoneId":"euc1-az3"}"#;
+const ZONE_1C: &str = r#"{"zone":"eu-central-1c","zoneId":"euc1-az1"}"#;
 
 /// A running service on an ephemeral port, killed on drop.
 struct Service {
@@ -174,7 +174,7 @@ fn health_and_readiness() {
         let (status, ctype, body) = s.get(path);
         assert_eq!(
             (status, ctype.as_deref(), body.as_str()),
-            (200, Some("application/json"), r#"{"status": "ok"}"#)
+            (200, Some("application/json"), r#"{"status":"ok"}"#)
         );
     }
 }
@@ -191,23 +191,23 @@ fn ip() {
         (
             "/ip/10.0.0.1",
             404,
-            r#"{"error": "Zone not found for the given IP"}"#,
+            r#"{"error":"Zone not found for the given IP"}"#,
         ),
         (
             "/ip/fd00::1",
             404,
-            r#"{"error": "Zone not found for the given IP"}"#,
+            r#"{"error":"Zone not found for the given IP"}"#,
         ),
-        ("/ip/not-an-ip", 400, r#"{"error": "Invalid IP address format"}"#),
+        ("/ip/not-an-ip", 400, r#"{"error":"Invalid IP address format"}"#),
         (
             "/ip/192.168.0.300",
             400,
-            r#"{"error": "Invalid IP address format"}"#,
+            r#"{"error":"Invalid IP address format"}"#,
         ),
         (
             "/ip/",
             404,
-            r#"{"error": "Not Found. Please provide an IP address in the path, e.g., /ip/192.168.0.1"}"#,
+            r#"{"error":"Not Found. Please provide an IP address in the path, e.g., /ip/192.168.0.1"}"#,
         ),
     ] {
         let (st, ctype, body) = s.get(path);
@@ -232,32 +232,32 @@ fn fqdn() {
         (
             "/fqdn/10.0.0.1",
             404,
-            r#"{"error": "Zone not found for the given IP"}"#,
+            r#"{"error":"Zone not found for the given IP"}"#,
         ),
         (
             "/fqdn/nonexistent.invalid",
             404,
-            r#"{"error": "FQDN not found or could not be resolved"}"#,
+            r#"{"error":"FQDN not found or could not be resolved"}"#,
         ),
-        ("/fqdn/invalid_host!", 400, r#"{"error": "Invalid FQDN format"}"#),
+        ("/fqdn/invalid_host!", 400, r#"{"error":"Invalid FQDN format"}"#),
         (
             "/fqdn/-start.example.com",
             400,
-            r#"{"error": "Invalid FQDN format"}"#,
+            r#"{"error":"Invalid FQDN format"}"#,
         ),
         (
             "/fqdn/end-.example.com",
             400,
-            r#"{"error": "Invalid FQDN format"}"#,
+            r#"{"error":"Invalid FQDN format"}"#,
         ),
-        ("/fqdn/a..b", 400, r#"{"error": "Invalid FQDN format"}"#),
-        ("/fqdn/trailing.dot.", 400, r#"{"error": "Invalid FQDN format"}"#),
-        ("/fqdn/a/b", 400, r#"{"error": "Invalid FQDN format"}"#),
-        ("/fqdn/localhost?x=1", 400, r#"{"error": "Invalid FQDN format"}"#),
+        ("/fqdn/a..b", 400, r#"{"error":"Invalid FQDN format"}"#),
+        ("/fqdn/trailing.dot.", 400, r#"{"error":"Invalid FQDN format"}"#),
+        ("/fqdn/a/b", 400, r#"{"error":"Invalid FQDN format"}"#),
+        ("/fqdn/localhost?x=1", 400, r#"{"error":"Invalid FQDN format"}"#),
         (
             "/fqdn/",
             404,
-            r#"{"error": "Not Found. Please provide a FQDN or IP address in the path, e.g., /fqdn/my.database.com"}"#,
+            r#"{"error":"Not Found. Please provide a FQDN or IP address in the path, e.g., /fqdn/my.database.com"}"#,
         ),
     ] {
         let (st, ctype, body) = s.get(path);
@@ -271,12 +271,12 @@ fn fqdn() {
     for name in ["a".repeat(64) + ".com", vec!["a".repeat(63); 4].join(".")] {
         let (st, _, body) = s.get(&format!("/fqdn/{name}"));
         assert_eq!(st, 400, "{name}");
-        assert_eq!(body, r#"{"error": "Invalid FQDN format"}"#, "{name}");
+        assert_eq!(body, r#"{"error":"Invalid FQDN format"}"#, "{name}");
     }
     // 63 char labels are valid, they are resolved (and fail) instead of being rejected
     let (st, _, body) = s.get(&format!("/fqdn/{}", "a".repeat(63) + ".invalid"));
     assert_eq!(st, 404);
-    assert_eq!(body, r#"{"error": "FQDN not found or could not be resolved"}"#);
+    assert_eq!(body, r#"{"error":"FQDN not found or could not be resolved"}"#);
 }
 
 // ---------- unknown paths and methods ----------
@@ -298,7 +298,7 @@ fn unknown_paths() {
             (
                 404,
                 Some("application/json"),
-                r#"{"error": "Not Found. Please use /fqdn/<hostname_or_ip> or /ip/<ip_address>"}"#
+                r#"{"error":"Not Found. Please use /fqdn/<hostname_or_ip> or /ip/<ip_address>"}"#
             ),
             "{path}"
         );
@@ -322,11 +322,11 @@ fn cache_stats_and_reset() {
     let (status, ctype, body) = s.get("/cache/reset");
     assert_eq!(
         (status, ctype.as_deref(), body.as_str()),
-        (200, Some("application/json"), r#"{"status": "cache reseted"}"#)
+        (200, Some("application/json"), r#"{"status":"cache reseted"}"#)
     );
     assert_eq!(
         s.get("/cache/stats").2,
-        r#"{"total_entries": 0, "entries": [], "maxsize": 100, "ttl": 300}"#
+        r#"{"entries":[],"maxsize":100,"total_entries":0,"ttl":300}"#
     );
 
     s.get("/fqdn/localhost");
@@ -335,14 +335,14 @@ fn cache_stats_and_reset() {
 
     assert_eq!(
         s.get("/cache/stats").2,
-        r#"{"total_entries": 1, "entries": ["localhost"], "maxsize": 100, "ttl": 300}"#
+        r#"{"entries":["localhost"],"maxsize":100,"total_entries":1,"ttl":300}"#
     );
     assert_eq!(metric(s.port, "dns_cache_size", &[]), 1.0);
 
     s.get("/cache/reset");
     assert_eq!(
         s.get("/cache/stats").2,
-        r#"{"total_entries": 0, "entries": [], "maxsize": 100, "ttl": 300}"#
+        r#"{"entries":[],"maxsize":100,"total_entries":0,"ttl":300}"#
     );
     assert_eq!(metric(s.port, "dns_cache_size", &[]), 0.0);
 }

@@ -497,10 +497,10 @@ The service provides several endpoints for health checks and monitoring:
 ```sh
 # Health check endpoints
 $ curl localhost:8080/healthz
-{"status": "ok"}
+{"status":"ok"}
 
 $ curl localhost:8080/readyz
-{"status": "ok"}
+{"status":"ok"}
 
 # DNS cache statistics
 $ curl localhost:8080/cache/stats | jq
