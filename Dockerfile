@@ -1,25 +1,29 @@
-# Use an official Python runtime as a parent image
-FROM python:3.14-alpine
+# syntax=docker/dockerfile:1
 
-# Set the working directory in the container
-WORKDIR /app
+# --- build: static (musl) binary, dependency metadata embedded for vulnerability scanners ---
+FROM rust:1.100-alpine AS build
+RUN apk add --no-cache musl-dev \
+    && cargo install --locked cargo-auditable@0.7.4
+WORKDIR /build
 
-# Copy the requirements file into the container
-COPY requirements.txt .
+# Build the dependencies in a separate layer, so source changes do not rebuild them.
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+    && cargo auditable build --release --locked \
+    && rm -rf src
 
-# Install any needed packages specified in requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy the application source code
 COPY src/ ./src/
+RUN touch src/main.rs \
+    && cargo auditable build --release --locked \
+    && cp target/release/automatic-zone-placement /automatic-zone-placement
 
-# Create a non-root user and group
-RUN addgroup -g 1000 appuser && \
-    adduser -D -u 1000 -G appuser appuser && \
-    chown -R appuser:appuser /app
+# --- runtime: no OS, no shell, only the binary ---
+FROM scratch
+COPY --from=build /automatic-zone-placement /automatic-zone-placement
 
-# Switch to non-root user
-USER 1000
-
-# Run the application when the container launches
-CMD ["python", "-m", "src.server"]
+# Run as non-root (same UID as before)
+USER 1000:1000
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD ["/automatic-zone-placement", "healthcheck"]
+ENTRYPOINT ["/automatic-zone-placement"]

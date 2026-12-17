@@ -1,3 +1,6 @@
 #!/bin/bash
-pip install -q -r requirements.txt -r requirements-test.txt
-pytest -q "$@"
+# Runs the Python based tests (HTTP contract tests against the Rust service, JMESPath tests).
+set -euo pipefail
+pip install -q -r requirements-test.txt
+cargo build --release --locked
+AZP_SERVICE_CMD="$PWD/target/release/automatic-zone-placement" pytest -q "$@"

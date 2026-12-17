@@ -9,6 +9,31 @@ repos:
         always_run: true
         stages: [pre-commit, pre-push]
 
+      - id: cargo-fmt
+        name: cargo-fmt
+        entry: cargo fmt --check
+        language: system
+        pass_filenames: false
+        files: '\.rs$|^Cargo\.(toml|lock)$|^rustfmt\.toml$'
+        stages: [pre-commit, pre-push]
+
+      - id: cargo-clippy
+        name: cargo-clippy
+        entry: cargo clippy --locked --all-targets -- -D warnings
+        language: system
+        pass_filenames: false
+        files: '\.rs$|^Cargo\.(toml|lock)$'
+        stages: [pre-commit, pre-push]
+
+      - id: cargo-test
+        name: cargo-test
+        entry: cargo test --locked
+        language: system
+        pass_filenames: false
+        files: '\.rs$|^Cargo\.(toml|lock)$'
+        stages: [pre-commit, pre-push]
+
+      # Builds the release binary and runs the HTTP contract tests against it
       - id: pytest
         name: pytest
         entry: ./.pre-commit-install-deps.sh

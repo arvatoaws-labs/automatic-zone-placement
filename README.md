@@ -156,7 +156,7 @@ REVISION: 1
 ```
 
 The Helm chart will deploy:
-- A Deployment running the lookup service (containerized Python application)
+- A Deployment running the lookup service (a small Rust binary in a `scratch` image, see [Lookup service](#lookup-service))
 - A ConfigMap containing your subnet configuration
 - A Service called `automatic-zone-placement` which Kyverno can utilize
 - A Kyverno `MutatingPolicy` (enabled by default, see [Kyverno compatibility](#kyverno-compatibility))
@@ -413,12 +413,38 @@ The above data shows that within the same region, one should expect a latency of
 
 So the math checks out :)
 
+## Lookup service
+
+The lookup service is a single static Rust binary (`src/`). The container image is built `FROM scratch`: no OS
+packages, no shell, no Python runtime, so there is nothing besides the service itself for vulnerability scanners
+to report. The dependencies are embedded in the binary with [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable),
+so Trivy, Grype and Syft still see every crate.
+
+| Endpoint | Response |
+|---|---|
+| `/fqdn/<fqdn or ip>` | zone of the address. FQDNs are resolved via DNS (IPv4, cached), IP addresses are looked up directly |
+| `/ip/<ip>` | zone of the address |
+| `/healthz`, `/readyz` | `{"status": "ok"}` |
+| `/cache/stats`, `/cache/reset` | DNS cache entries / clear the DNS cache |
+| `/metrics` | Prometheus metrics |
+
+| Environment variable | Default | |
+|---|---|---|
+| `SUBNETS_FILE` | `subnets.json` | subnet to zone mapping (output of `aws ec2 describe-subnets`) |
+| `PORT` | `8080` | |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
+| `DNS_CACHE_TTL` | `300` | seconds |
+| `DNS_CACHE_MAXSIZE` | `1000` | entries, least recently used entries are evicted first |
+
+The image has no shell, so `curl`/`wget` health checks do not work inside the container. Kubernetes uses the HTTP
+probes of the chart. For Docker health checks the binary has a built-in client: `/automatic-zone-placement healthcheck`.
+
 ## Local testing
 
-The Python script has example CIDR ranges and can be run locally for testing.
+Run the service with the example CIDR ranges from `subnets.json`:
 
 ```sh
-$ python3 ./src/server.py &
+$ cargo run --release &
 [...]
 $ curl localhost:8080/fqdn/192.168.0.1.nip.io | jq
 {
@@ -442,6 +468,20 @@ $ curl localhost:8080/fqdn/192.168.64.10 | jq    # /fqdn/ accepts an FQDN or an 
 }
 ```
 
+### Tests
+
+```sh
+$ cargo fmt --check && cargo clippy --all-targets -- -D warnings
+$ cargo test                                      # unit tests
+$ cargo build --release
+$ pip install -r requirements-test.txt
+$ AZP_SERVICE_CMD=target/release/automatic-zone-placement pytest   # HTTP contract tests + policy tests
+```
+
+`tests/contract/` contains black-box HTTP tests. They start the service binary and check every endpoint,
+status code, response body, metric and the startup behaviour. They were written against the previous
+Python implementation and pass unchanged against the Rust service, so the API is the same.
+
 ### Testing the Kyverno policies
 
 The policies are rendered from the Helm chart and tested offline with the Kyverno CLI. Mocked lookup-service responses and ConfigMaps / Secrets are included in `tests/kyverno/`:
@@ -460,10 +500,10 @@ The service provides several endpoints for health checks and monitoring:
 ```sh
 # Health check endpoints
 $ curl localhost:8080/healthz
-{"status":"ok"}
+{"status": "ok"}
 
 $ curl localhost:8080/readyz
-{"status":"ok"}
+{"status": "ok"}
 
 # DNS cache statistics
 $ curl localhost:8080/cache/stats | jq
@@ -487,7 +527,7 @@ http_requests_total{method="GET",path="/healthz",status="200"} 42.0
 You can also test the service with Docker Compose, which includes a load generator for realistic testing:
 
 ```sh
-$ docker-compose up
+$ docker compose up --build
 ```
 
 This will start:

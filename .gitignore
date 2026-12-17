@@ -55,3 +55,5 @@ kubeconfig
 
 # is dynamically generated from the helm chart for testing
 resources/
+# Rust
+/target/
